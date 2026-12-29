@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>EdgeLens — Zero-Backend Browser Edge AI</title>
+  <style>
+    :root {
+      --bg: #000000; --panel: #0a0a0c; --panel2: #121216;
+      --ink: #fafafa; --muted: #a1a1aa; --line: #27272a;
+      --accent: #2ef2c8; --blue: #60a5fa;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .wrap { width: min(1180px, calc(100% - 40px)); margin: 0 auto; padding: 24px 0 54px; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding-bottom: 18px; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; border: 1px solid var(--accent); color: var(--accent); font-weight: 700; font-size: 13px; background: #07211c; }
+    h1 { font-size: 20px; margin: 0; letter-spacing: -.03em; }
+    .sub { font-size: 12px; color: var(--muted); }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pill { padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-size: 11px; color: var(--muted); }
+    .pill b { color: var(--accent); }
+    .grid { display: grid; grid-template-columns: 1.15fr .85fr; gap: 18px; align-items: start; }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-bottom: 18px; }
+    .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .12em; color: var(--accent); margin: 0 0 12px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+    .btn { border: 1px solid var(--line); background: var(--panel2); color: var(--ink); border-radius: 8px; padding: 8px 13px; font: 600 12.5px/1 inherit; cursor: pointer; }
+    .btn.primary { background: var(--accent); color: #000; border-color: transparent; }
+    canvas { width: 100%; height: auto; aspect-ratio: 16/9; display: block; border-radius: 10px; border: 1px solid var(--line); background: #060608; }
+    input[type="text"] { width: 100%; background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; }
+    .kv { display: flex; justify-content: space-between; padding: 7px 10px; border-radius: 7px; background: var(--panel2); border: 1px solid var(--line); font-size: 12.5px; margin-top: 6px; }
+    .kv b { color: var(--accent); }
+    .hint { font-size: 12px; color: var(--muted); }
+    @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <div class="logo mono">EL</div>
+        <div>
+          <h1>EdgeLens</h1>
+          <div class="sub">100% Client-Side Browser Edge AI · Sobel Edge Kernel + Client-Side Semantic Search · 0 Backend Calls</div>
+        </div>
+      </div>
+      <div class="pills mono">
+        <span class="pill">runtime: <b>browser-local</b></span>
+        <span class="pill">server calls: <b>0</b></span>
+        <span class="pill">vision ms: <b id="pVisMs">-</b></span>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <h2 class="mono" style="margin:0;">01 / Browser Sobel Edge &amp; Tensor Inspector</h2>
+          <div class="row" style="margin:0;">
+            <button class="btn primary" onclick="runSample('shapes')">Shapes Scene</button>
+            <button class="btn" onclick="runSample('grid')">PCB Grid</button>
+            <button class="btn" onclick="toggleSobel()" id="btnSobel">Sobel Filter: OFF</button>
+          </div>
+        </div>
+        <canvas id="vis" width="640" height="360"></canvas>
+        <div class="row" style="margin-top:10px;">
+          <input type="file" id="imgUpload" accept="image/*" style="font-size:12px;">
+        </div>
+        <div id="visStats" class="hint mono"></div>
+      </div>
+
+      <div class="card">
+        <h2 class="mono">02 / Zero-Backend Semantic Search</h2>
+        <input type="text" id="qBox" value="How does HNSW speed up vector search?" oninput="searchLocal()">
+        <div id="searchMeta" class="hint mono" style="margin-top:8px;">-</div>
+        <div id="searchResults"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const canvas = $('vis');
+    const ctx = canvas.getContext('2d');
+    let sobelOn = false;
+    let baseImgData = null;
+
+    const KB = [
+      { id: 'hnsw', title: 'HNSW Vector Index', text: 'Hierarchical Navigable Small World graphs descend sparse layers to achieve sub-linear O(log N) approximate nearest neighbor vector search with SQ8 int8 compression.' },
+      { id: 'rag', title: 'Hybrid RAG + RRF', text: 'Combine BM25 lexical scoring with dense cosine embeddings using Reciprocal Rank Fusion and sentence-level citation grounding.' },
+      { id: 'bpe', title: 'Rust BPE Tokenizer', text: 'Byte-Pair Encoding merges frequent UTF-8 byte pairs iteratively in a compiled Rust cdylib for lossless subword tokenization.' },
+      { id: 'raft', title: 'Raft Consensus', text: 'Distributed 5-node consensus cluster handling leader election, term increments, quorum commit, and consistent hash ring sharding.' },
+    ];
+
+    function embed64(str) {
+      const v = new Float32Array(64);
+      const toks = str.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+      toks.forEach((t) => {
+        let h = 2166136261;
+        for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); }
+        v[Math.abs(h) % 64] += 1;
+      });
+      let n = 0; for (let i = 0; i < 64; i++) n += v[i] * v[i];
+      n = Math.sqrt(n) || 1;
+      for (let i = 0; i < 64; i++) v[i] /= n;
+      return v;
+    }
+
+    const KB_VECS = KB.map((d) => ({ ...d, vec: embed64(d.title + ' ' + d.text) }));
+
+    function searchLocal() {
+      const t0 = performance.now();
+      const qv = embed64($('qBox').value);
+      const ranked = KB_VECS.map((d) => {
+        let dot = 0; for (let i = 0; i < 64; i++) dot += qv[i] * d.vec[i];
+        return { ...d, score: dot };
+      }).sort((a, b) => b.score - a.score);
+      const ms = (performance.now() - t0).toFixed(2);
+      $('searchMeta').textContent = `client-side cosine inference: ${ms} ms · 0 API requests`;
+      $('searchResults').innerHTML = ranked.map((r) =>
+        `<div class="kv"><span>${r.title}</span><b class="mono">sim ${r.score.toFixed(3)}</b></div>`
+      ).join('');
+    }
+
+    function applyVisionAnalysis() {
+      const t0 = performance.now();
+      if (!baseImgData) return;
+      const w = canvas.width, h = canvas.height;
+      const src = baseImgData.data;
+      const out = ctx.createImageData(w, h);
+      const dst = out.data;
+
+      let edgePixels = 0, rSum = 0, gSum = 0, bSum = 0;
+      for (let y = 1; y < h - 1; y++) {
+        for (let x = 1; x < w - 1; x++) {
+          const idx = (y * w + x) * 4;
+          rSum += src[idx]; gSum += src[idx + 1]; bSum += src[idx + 2];
+          const gx = (-src[idx - 4 - w * 4] + src[idx + 4 - w * 4] - 2 * src[idx - 4] + 2 * src[idx + 4] - src[idx - 4 + w * 4] + src[idx + 4 + w * 4]);
+          const gy = (-src[idx - w * 4] * 2 + src[idx + w * 4] * 2);
+          const mag = Math.min(255, Math.hypot(gx, gy) * 0.4);
+          if (mag > 45) edgePixels++;
+          if (sobelOn) {
+            dst[idx] = mag * 0.18; dst[idx + 1] = mag; dst[idx + 2] = mag * 0.82; dst[idx + 3] = 255;
+          } else {
+            dst[idx] = src[idx]; dst[idx + 1] = src[idx + 1]; dst[idx + 2] = src[idx + 2]; dst[idx + 3] = 255;
+          }
+        }
+      }
+      ctx.putImageData(out, 0, 0);
+      const ms = (performance.now() - t0).toFixed(2);
+      const totalPx = (w - 2) * (h - 2);
+      $('pVisMs').textContent = `${ms} ms`;
+      $('visStats').textContent = `Edge density: ${((edgePixels / totalPx) * 100).toFixed(1)}% · Mean RGB(${Math.round(rSum / totalPx)}, ${Math.round(gSum / totalPx)}, ${Math.round(bSum / totalPx)}) · 100% in-browser`;
+    }
+
+    function runSample(kind) {
+      const w = canvas.width, h = canvas.height;
+      ctx.fillStyle = '#07090d'; ctx.fillRect(0, 0, w, h);
+      if (kind === 'shapes') {
+        ctx.fillStyle = '#2ef2c8'; ctx.fillRect(80, 70, 140, 140);
+        ctx.fillStyle = '#60a5fa'; ctx.beginPath(); ctx.arc(410, 180, 82, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 6; ctx.strokeRect(240, 210, 120, 90);
+      } else {
+        ctx.strokeStyle = '#2ef2c8'; ctx.lineWidth = 2;
+        for (let x = 40; x < w; x += 48) { ctx.beginPath(); ctx.moveTo(x, 20); ctx.lineTo(x, h - 20); ctx.stroke(); }
+        for (let y = 30; y < h; y += 48) { ctx.beginPath(); ctx.moveTo(20, y); ctx.lineTo(w - 20, y); ctx.stroke(); }
+      }
+      baseImgData = ctx.getImageData(0, 0, w, h);
+      applyVisionAnalysis();
+    }
+
+    function toggleSobel() {
+      sobelOn = !sobelOn;
+      $('btnSobel').textContent = `Sobel Filter: ${sobelOn ? 'ON' : 'OFF'}`;
+      applyVisionAnalysis();
+    }
+
+    $('imgUpload').addEventListener('change', (ev) => {
+      const f = ev.target.files[0];
+      if (!f) return;
+      const img = new Image();
+      img.onload = () => {
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        baseImgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        applyVisionAnalysis();
+      };
+      img.src = URL.createObjectURL(f);
+    });
+
+    runSample('shapes');
+    searchLocal();
+  </script>
+</body>
+</html>
